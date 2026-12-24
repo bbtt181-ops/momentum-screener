@@ -150,6 +150,43 @@ class ScreenerConfig:
     })
 
     # ------------------------------------------------------------------
+    # V2 GRADING (added 18.12.2026)
+    # To go back to the original grading, set grading_version = "v1".
+    #  1. Momentum components (weekly / EMA expansion / CML) are taken OUT of
+    #     the weighted average. They are high only while a stock trends hard,
+    #     the base components only while it rests, so averaging them together
+    #     capped every score near 71. Now they are a pass/fail gate instead.
+    #  2. READY / WATCH setups (no breakout yet) are graded WITHOUT
+    #     breakout_quality and volume - those are checked on the breakout day.
+    #  3. Grade bands are calibrated to real results (6-month backtest,
+    #     288 stocks): A about once a week, A+ about once every 3 weeks.
+    #  4. Status REJECTED or stop too wide always gives grade REJECT.
+    # ------------------------------------------------------------------
+    grading_version: str = "v2"
+    momentum_gate_components: tuple = ("weekly_alignment", "ema_expansion", "cml")
+    momentum_gate_min_avg: float = 25.0      # gate fails -> grade capped at B
+    pre_breakout_statuses: tuple = ("READY", "WATCH")
+    pre_breakout_excluded: tuple = ("breakout_quality", "volume")
+    grade_bands_v2: dict = field(default_factory=lambda: {
+        "A+": 75,
+        "A": 72,
+        "B": 68,
+        "C": 62,
+    })
+
+    # ------------------------------------------------------------------
+    # STAGE 2 BASE ENGINE (added 19.12.2026) -- set base_engine = "v1" to go back
+    # ------------------------------------------------------------------
+    base_engine: str = "v2"
+    leg_anchor_gap_days: int = 15             # quiet days merged into the First Leg run
+    leg_top_pullback_atr: float = 1.5         # pullback from the high that confirms the leg top
+    max_base_depth_pct: float = 0.30          # deeper base = invalid
+    ema50_break_days: int = 3                 # closes in a row >2% below EMA50 = invalid
+    tight_window_days: int = 8                # last N base days used for tightness
+    higher_low_fractal: int = 2               # swing-low confirmation bars on each side
+    breakout_min_rel_volume: float = 1.4      # A/A+ on a breakout needs >= 1.4x the 50-day volume
+
+    # ------------------------------------------------------------------
     # 21. ENTRY QUALITY WEIGHTS (must sum to 100)
     # ------------------------------------------------------------------
     entry_quality_weights: dict = field(default_factory=lambda: {
@@ -177,6 +214,17 @@ class ScreenerConfig:
     # ------------------------------------------------------------------
     enable_email_alerts: bool = False
     email_alert_grades: list = field(default_factory=lambda: ["A+", "A"])
+
+    # ------------------------------------------------------------------
+    # BREAKOUT ALERTS (added 19.12.2026) -- the daily email after the 7-year test.
+    # alert_mode "breakout": alert only on today's breakouts, no grades, with a
+    # market filter. Set alert_mode = "grades" to get the old A+/A email back.
+    # ------------------------------------------------------------------
+    alert_mode: str = "breakout"              # "breakout" | "grades"
+    market_filter_symbol: str = "SPY"
+    market_filter_sma_days: int = 200
+    breakout_alert_when_market_down: str = "hold"   # "hold" = list them without alerting | "send"
+    alert_ready_watchlist_max: int = 10       # READY stocks listed "for watching only" (0 = none)
 
     def as_dict(self) -> dict:
         return asdict(self)

@@ -77,3 +77,16 @@ def last_cached_date(ticker: str, interval: str) -> pd.Timestamp | None:
     if df is None or df.empty:
         return None
     return df.index.max()
+
+
+def replace(ticker: str, interval: str, df: pd.DataFrame) -> None:
+    """Stage 1: drop every cached row for this ticker/interval, then save df (used after a split/dividend re-adjust)."""
+    if df is None or df.empty:
+        return
+    conn = _connect()
+    try:
+        conn.execute("DELETE FROM ohlcv WHERE ticker = ? AND interval = ?", (ticker, interval))
+        conn.commit()
+    finally:
+        conn.close()
+    save(ticker, interval, df)

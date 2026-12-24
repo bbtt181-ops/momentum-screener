@@ -34,13 +34,44 @@ REQUEST_DELAY_RANGE = (0.35, 0.75)
 RETRY_BACKOFF_SEC = 2.5
 
 
+# Stage 1 (19.12.2026): per-ticker result of the last download in this run.
+# True = fresh rows came back, False = the download failed/empty and only
+# cached bars were returned. Read by scanner.scan_ticker for the stale check.
+LAST_FETCH_FRESH: dict[str, bool] = {}
+# Adjusted closes that differ by more than this on overlapping days mean a
+# split or dividend re-adjusted Yahoo's history -> re-download it in full.
+READJUST_TOLERANCE = 0.005
+
+
+def _safe_download(ticker: str, **kwargs) -> pd.DataFrame | None:
+    try:
+        return yf.download(ticker, **kwargs)
+    except Exception:  # noqa: BLE001 - a failed request is treated like an empty one
+        return None
+
+
 def _throttled_download(ticker: str, **kwargs) -> pd.DataFrame:
     time.sleep(random.uniform(*REQUEST_DELAY_RANGE))
-    raw = yf.download(ticker, **kwargs)
+    raw = _safe_download(ticker, **kwargs)
     if raw is None or raw.empty:
         time.sleep(RETRY_BACKOFF_SEC)
-        raw = yf.download(ticker, **kwargs)
+        raw = _safe_download(ticker, **kwargs)
     return raw
+
+
+def _needs_full_refresh(cached: pd.DataFrame, raw: pd.DataFrame) -> bool:
+    """True when overlapping days disagree (split/dividend). The last cached day is
+    skipped because it may have been a partial intraday bar."""
+    if cached is None or cached.empty or raw is None or raw.empty:
+        return False
+    overlap = cached.index.intersection(raw.index)
+    overlap = overlap[overlap < cached.index.max()]
+    if len(overlap) == 0:
+        return False
+    old = cached.loc[overlap, "Close"].astype(float)
+    new = raw.loc[overlap, "Close"].astype(float)
+    rel = ((new - old).abs() / old.replace(0, float("nan"))).max()
+    return bool(rel is not None and rel == rel and rel > READJUST_TOLERANCE)
 
 
 def fetch_ohlcv(ticker: str, years: int = 3, interval: str = "1d",
@@ -68,15 +99,41 @@ def fetch_ohlcv(ticker: str, years: int = 3, interval: str = "1d",
         progress=False,
         multi_level_index=False,
     )
-    if raw is not None and not raw.empty:
+    fresh = raw is not None and not raw.empty
+    LAST_FETCH_FRESH[ticker] = bool(fresh)
+    if fresh:
         raw = raw[["Open", "High", "Low", "Close", "Volume"]]
         raw.index.name = "Date"
-        if use_cache:
-            cache.save(ticker, cache_key, raw)
 
-    merged = raw
+    # Stage 1: a split or dividend re-adjusts Yahoo's whole history; appending the
+    # new rows to the old cached basis would create a fake jump. Re-download in full.
+    if fresh and cached is not None and _needs_full_refresh(cached, raw):
+        full = _throttled_download(
+            ticker, period=f"{years}y", interval=interval, auto_adjust=True,
+            progress=False, multi_level_index=False,
+        )
+        if full is not None and not full.empty:
+            full = full[["Open", "High", "Low", "Close", "Volume"]]
+            full.index.name = "Date"
+            if use_cache:
+                cache.replace(ticker, cache_key, full)
+            cached = None
+            raw = full
+        else:
+            # The full re-download failed: saving the new rows would mix two price
+            # bases in the cache for good. Keep the cache as is and report the
+            # ticker as failed, so the next run tries again.
+            fresh = False
+            LAST_FETCH_FRESH[ticker] = False
+
+    if fresh and use_cache and cached is not None:
+        cache.save(ticker, cache_key, raw)
+    elif fresh and use_cache and cached is None and start is None:
+        cache.save(ticker, cache_key, raw)
+
+    merged = raw if fresh else None
     if cached is not None:
-        merged = pd.concat([cached, raw]) if raw is not None else cached
+        merged = pd.concat([cached, raw]) if fresh else cached
         merged = merged[~merged.index.duplicated(keep="last")].sort_index()
 
     if merged is None or merged.empty:

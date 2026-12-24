@@ -115,7 +115,9 @@ def main() -> int:
     today = dt.date.today().strftime("%Y-%m-%d")
     lines = _todays_lines(today)
     started = any("Daily scan starting" in line for line in lines)
-    email_sent = any("Email sent:" in line for line in lines)
+    # Stage 1: a weekend skip or a stale-data warning email also counts as a handled run
+    email_sent = any(("Email sent:" in line) or ("stale-data warning sent" in line)
+                     or ("Weekend in New York" in line) for line in lines)
     email_failed_line = next((line.strip() for line in lines if "Email FAILED:" in line), None)
 
     if started and email_sent:

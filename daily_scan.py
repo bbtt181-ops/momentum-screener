@@ -67,6 +67,7 @@ import notify  # noqa: E402
 import adam_log  # noqa: E402
 import ibd_universe  # noqa: E402
 import scan_cache  # noqa: E402
+import data_guard  # noqa: E402
 
 LOG_PATH = SCRIPT_DIR / "daily_scan.log"
 
@@ -81,6 +82,11 @@ def log(message: str) -> None:
 
 def main() -> int:
     log("Daily scan starting.")
+
+    # Stage 1: no scheduled scan on Saturday/Sunday (New York time). Use --force to test.
+    if data_guard.is_weekend_ny() and "--force" not in sys.argv:
+        log("Weekend in New York -- no new market data, skipping (run with --force to test).")
+        return 0
 
     cfg = ScreenerConfig()
     # OVERRIDES -- uncomment / edit if you want the scheduled scan to differ
@@ -109,12 +115,60 @@ def main() -> int:
             log(f"Scanning {i + 1}/{total} ({ticker})...")
 
     results = scan_universe(tickers, cfg, progress_callback=_progress)
+
+    # Stage 1: stale-data guard + per-ticker skip reasons in the log
+    expected = data_guard.expected_session_date()
+    stale = []
+    for r in results:
+        if r.get("ok") and data_guard.is_stale(r.get("last_bar_date"), r.get("data_fresh"), expected):
+            r["ok"] = False
+            r["skip_reason"] = "stale"
+            r["error"] = f"stale data: last bar {r.get('last_bar_date')}, expected {expected}"
+            stale.append(r)
+        elif not r.get("ok") and r.get("skip_reason") == "download_failed":
+            stale.append(r)
+    checked = len([r for r in results if r.get("skip_reason") not in ("filtered",)])
+    last_bars = [r.get("last_bar_date") for r in results if r.get("last_bar_date")]
+    common_last_bar = max(set(last_bars), key=last_bars.count) if last_bars else None
+    for r in results:
+        if not r.get("ok"):
+            log(f"  skipped {r['ticker']}: {str(r.get('error')).splitlines()[0] if r.get('error') else r.get('skip_reason')}")
+    log(f"Data check: expected session {expected}, most common last bar {common_last_bar}, "
+        f"{len(stale)} stale/failed of {checked} checked.")
+
+    if checked and len(stale) / checked > data_guard.STALE_SHARE_ABORT:
+        log("STOPPING: too many tickers have stale data -- no setups will be emailed.")
+        sent, msg = data_guard.send_stale_warning(sender, password, recipient, {
+            "stale": len(stale), "checked": checked, "common_last_bar": common_last_bar, "expected": expected})
+        log(msg)
+        return 3
+
     ok_results = [r for r in results if r.get("ok")]
     errored = [r for r in results if not r.get("ok")]
-    log(f"Scan complete: {len(ok_results)} scored, {len(errored)} skipped/errored.")
+    filtered = [r for r in errored if r.get("skip_reason") == "filtered"]
+    log(f"Scan complete: {len(ok_results)} scored, {len(errored)} skipped/errored "
+        f"({len(filtered)} filtered by price/volume, {len(stale)} stale/failed).")
 
     scan_time = dt.datetime.now()
     scan_cache.save_last_scan(results, scan_time, source="daily")
+
+    # Breakout alerts (19.12.2026): no grades, market filter, stop % in every alert.
+    if cfg.alert_mode == "breakout":
+        import breakout_alerts
+        regime = breakout_alerts.market_regime(cfg)
+        log(f"Market check: {regime}")
+        breakouts = breakout_alerts.select_breakouts(ok_results)
+        alerts, held = breakout_alerts.alerts_and_held(breakouts, regime, cfg)
+        ready = breakout_alerts.select_ready(ok_results, cfg.alert_ready_watchlist_max)
+        log(f"{len(breakouts)} breakout(s) today: {', '.join(r['ticker'] for r in breakouts) or 'none'}; "
+            f"{len(alerts)} alerted, {len(held)} held back by the market filter.")
+        scan_stats = {"total": len(tickers), "scored": len(ok_results), "skipped": len(errored)}
+        sent, msg = breakout_alerts.send_breakout_email(sender, password, recipient, alerts, held, ready,
+                                                        regime, cfg, scan_stats=scan_stats)
+        log(("Email sent: " if sent else "Email FAILED: ") + msg)
+        adam_ok, adam_msg = adam_log.report_to_adam(scan_stats, alerts, sent, msg)
+        log(("Adam log: " if adam_ok else "Adam log skipped/failed: ") + adam_msg)
+        return 0 if sent else 2
 
     qualifying = [r for r in ok_results if r.get("grade") in cfg.email_alert_grades]
     if qualifying:

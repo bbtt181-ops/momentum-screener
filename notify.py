@@ -362,8 +362,8 @@ def send_grade_alert_email(sender: str, password: str, recipient: str,
 
     `watchlist_results` is an optional list of results whose Status is
     READY (approaching resistance, hasn't broken out yet) -- shown as a
-    separate "Watchlist" section beneath the main A+/A results, regardless
-    of grade. A non-empty watchlist is, on its own, also a reason to send
+    separate "Watchlist" section beneath the main A+/A results, for every
+    grade except REJECT. A non-empty watchlist is, on its own, also a reason to send
     the email (see the guard below) so app.py's manual SCAN button emails
     on a READY hit even with zero A+/A results, same as daily_scan.py's
     scheduled run already does implicitly via scan_stats.
@@ -374,7 +374,8 @@ def send_grade_alert_email(sender: str, password: str, recipient: str,
     Returns (success, message) for display in the sidebar or scheduled-run
     logs.
     """
-    watchlist_results = watchlist_results or []
+    # REJECT stocks (e.g. stop too wide) are left out of the READY list and the subject.
+    watchlist_results = [r for r in (watchlist_results or []) if r.get("grade") != "REJECT"]
     if not qualifying_results and not watchlist_results and scan_stats is None:
         return False, "Nothing to send."
 

@@ -27,6 +27,7 @@ from scoring.entry_stop import compute_ideal_entry, compute_recommended_stop, st
 from scoring.status import determine_status
 from scoring.setup_score import compute_entry_quality, compute_setup_score
 from scoring.explain import build_explanation
+import data_guard
 
 MIN_BARS_REQUIRED = 80  # need enough history for EMA50 + lookback windows to be meaningful
 
@@ -39,8 +40,27 @@ def _fetch_daily(ticker: str, cfg: ScreenerConfig, as_of: dt.date | None) -> pd.
 
 def scan_ticker(ticker: str, cfg: ScreenerConfig, as_of: dt.date | None = None) -> dict:
     """Fetches OHLCV for `ticker` via the configured provider, then runs the full pipeline."""
-    daily = _fetch_daily(ticker, cfg, as_of)
-    return scan_ticker_from_df(ticker, daily, cfg, as_of)
+    # Stage 1: one failed download must not abort the whole scan
+    try:
+        daily = _fetch_daily(ticker, cfg, as_of)
+    except Exception as e:  # noqa: BLE001
+        return {"ticker": ticker, "ok": False, "error": f"download failed: {e}",
+                "skip_reason": "download_failed", "data_fresh": False, "last_bar_date": None}
+
+    fresh = provider_yfinance.LAST_FETCH_FRESH.get(ticker) if cfg.data_provider != "eodhd" else None
+    last_bar = daily.index[-1].date() if daily is not None and len(daily) else None
+
+    reason = data_guard.liquidity_reason(daily, cfg)
+    if reason:
+        return {"ticker": ticker, "ok": False, "error": reason, "skip_reason": "filtered",
+                "data_fresh": fresh, "last_bar_date": last_bar}
+
+    result = scan_ticker_from_df(ticker, daily, cfg, as_of)
+    result["data_fresh"] = fresh
+    result["last_bar_date"] = last_bar
+    if not result.get("ok") and "skip_reason" not in result:
+        result["skip_reason"] = "insufficient_history" if "insufficient history" in str(result.get("error")) else "error"
+    return result
 
 
 def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
@@ -62,6 +82,10 @@ def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
         daily = compute_first_leg(daily, weekly, cfg)
         daily = compute_ema_expansion(daily, cfg)
         daily = compute_cml_proxy(daily, cfg)
+
+        if getattr(cfg, "base_engine", "v1") == "v2":
+            import scanner_v2
+            return scanner_v2.build_result(ticker, daily, weekly, cfg, as_of, result)
 
         first_leg_date = most_recent_first_leg_date(daily)
         current_row = daily.iloc[-1]
@@ -129,7 +153,7 @@ def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
             "entry_quality": entry_quality,
             "stop_quality": stop_quality,
         }
-        setup = compute_setup_score(components, cfg)
+        setup = compute_setup_score(components, cfg, status=status)
 
         if stop_plan.too_wide:
             setup["Grade"] = "REJECT"
@@ -141,6 +165,8 @@ def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
             "status": status,
             "setup_score": setup["SetupScore"],
             "grade": setup["Grade"],
+            "momentum_gate_avg": setup.get("MomentumGateAvg"),
+            "grading_version": getattr(cfg, "grading_version", "v1"),
             "components": components,
             "resistance": resistance_result.get("resistance"),
             "resistance_strength": resistance_result.get("strength"),

@@ -55,6 +55,8 @@ def build_explanation(result: dict) -> dict:
         add(True, f"Relative Volume = {vol.get('RelativeVolume', 0):.1f}x")
     elif result["status"] == "EXTENDED":
         add(False, "Price already extended beyond Ideal Entry -- DO NOT CHASE")
+    elif result["status"] == "PASSED":
+        add(False, "Price is above Ideal Entry but the breakout day has passed (PASSED)")
     elif result["status"] == "READY":
         add(True, "Approaching resistance, not yet broken out (READY)")
     else:

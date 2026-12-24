@@ -562,8 +562,9 @@ Momentum, ו-Weekly Alignment. משקלים נוכחיים: `{cfg.first_leg_weig
 במקום להדק את הסטופ באופן מלאכותי.
 
 **Setup Score** = שילוב משוקלל של כל הרכיבים לעיל. משקלים: `{cfg.setup_score_weights}`.
-דירוגים: A+ >= {cfg.grade_bands['A+']}, A >= {cfg.grade_bands['A']}, B >= {cfg.grade_bands['B']},
-C >= {cfg.grade_bands['C']}, אחרת REJECT.
+דירוגים ({cfg.grading_version}): A+ >= {(cfg.grade_bands_v2 if cfg.grading_version == 'v2' else cfg.grade_bands)['A+']}, A >= {(cfg.grade_bands_v2 if cfg.grading_version == 'v2' else cfg.grade_bands)['A']}, B >= {(cfg.grade_bands_v2 if cfg.grading_version == 'v2' else cfg.grade_bands)['B']},
+C >= {(cfg.grade_bands_v2 if cfg.grading_version == 'v2' else cfg.grade_bands)['C']}, אחרת REJECT. ב-v2 רכיבי המומנטום הם תנאי סף ולא חלק מהממוצע,
+וסטאפים בסטטוס READY/WATCH מדורגים ללא breakout quality ו-volume (ראו config.py, V2 GRADING).
 """)
 
     with st.expander("הערות על מקור הנתונים וה-Universe"):
