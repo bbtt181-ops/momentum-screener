@@ -98,3 +98,18 @@ jobs:
             watchdog.log
           if-no-files-found: ignore
           retention-days: 14
+
+  # GitHub disables scheduled workflows after 60 days without a commit.
+  # Re-enabling the workflow through the API on every run resets that clock.
+  # Separate job with only actions: write; if it fails the scan is unaffected.
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow (prevents the 60-day auto-disable)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/daily_scan.yml/enable"
