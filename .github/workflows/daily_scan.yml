@@ -13,7 +13,7 @@
 #   GMAIL_SENDER_ADDRESS, GMAIL_APP_PASSWORD, ALERT_RECIPIENT_ADDRESS
 # Optional:
 #   ADAM_SERVICE_ACCOUNT_JSON  -- full contents of adam-service-account.json
-#                                 (Adam log + live IBD50 list; skipped if unset)
+#                                 (live IBD50 list; skipped if unset. Adam log is off)
 
 name: Daily scan
 

@@ -70,6 +70,9 @@ import scan_cache  # noqa: E402
 import data_guard  # noqa: E402
 
 LOG_PATH = SCRIPT_DIR / "daily_scan.log"
+# Reporting each run to the "ADAM Performance Log" sheet is turned off.
+# The service account key is still used to read the live IBD50 list.
+REPORT_TO_ADAM = False
 
 
 def log(message: str) -> None:
@@ -166,8 +169,9 @@ def main() -> int:
         sent, msg = breakout_alerts.send_breakout_email(sender, password, recipient, alerts, held, ready,
                                                         regime, cfg, scan_stats=scan_stats)
         log(("Email sent: " if sent else "Email FAILED: ") + msg)
-        adam_ok, adam_msg = adam_log.report_to_adam(scan_stats, alerts, sent, msg)
-        log(("Adam log: " if adam_ok else "Adam log skipped/failed: ") + adam_msg)
+        if REPORT_TO_ADAM:
+            adam_ok, adam_msg = adam_log.report_to_adam(scan_stats, alerts, sent, msg)
+            log(("Adam log: " if adam_ok else "Adam log skipped/failed: ") + adam_msg)
         return 0 if sent else 2
 
     qualifying = [r for r in ok_results if r.get("grade") in cfg.email_alert_grades]
@@ -193,8 +197,9 @@ def main() -> int:
                                                 watchlist_results=ready_watchlist)
     log(("Email sent: " if sent else "Email FAILED: ") + msg)
 
-    adam_ok, adam_msg = adam_log.report_to_adam(scan_stats, qualifying, sent, msg)
-    log(("Adam log: " if adam_ok else "Adam log skipped/failed: ") + adam_msg)
+    if REPORT_TO_ADAM:
+        adam_ok, adam_msg = adam_log.report_to_adam(scan_stats, qualifying, sent, msg)
+        log(("Adam log: " if adam_ok else "Adam log skipped/failed: ") + adam_msg)
 
     return 0 if sent else 2
 
