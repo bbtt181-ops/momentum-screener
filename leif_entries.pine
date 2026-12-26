@@ -1,0 +1,38 @@
+//@version=6
+// Based on "Leif – start" (Code.gs, exportPine). Source: the "🟢 כניסה" rows of the "מעקב" sheet, read 20/12/2026.
+// Marks Leif's entry posts from the last 30 days: LEIF / post date / entry price.
+// The price is the sheet's "מחיר כניסה" (last close on or before the post day).
+// A post published when the market is closed is marked on the next trading bar.
+indicator("Leif – entries", overlay = true, max_labels_count = 20)
+
+int daysBack = input.int(30, "Days back", minval = 1, maxval = 365)
+string TZ = "Asia/Jerusalem"
+
+// New entry: add the post time here and its price, in the same order, in the list below.
+int[] entries = switch syminfo.ticker
+    "ASTS" => array.from(timestamp(TZ, 2026, 11, 29, 19, 15))
+    "CDNA" => array.from(timestamp(TZ, 2026, 11, 29, 19, 15))
+    "CELH" => array.from(timestamp(TZ, 2026, 11, 29, 19, 15))
+    "CRWD" => array.from(timestamp(TZ, 2026, 12, 18, 17, 26))
+    "PANW" => array.from(timestamp(TZ, 2026, 11, 30, 17, 34))
+    "SAIL" => array.from(timestamp(TZ, 2026, 12, 18, 17, 26))
+    => array.new<int>(0)
+
+float[] prices = switch syminfo.ticker
+    "ASTS" => array.from(26.85)
+    "CDNA" => array.from(77.16)
+    "CELH" => array.from(30.21)
+    "CRWD" => array.from(255.14)
+    "PANW" => array.from(403.96)
+    "SAIL" => array.from(27.39)
+    => array.new<float>(0)
+
+var int nextEntry = 0
+
+while nextEntry < array.size(entries) and time_close > array.get(entries, math.min(nextEntry, array.size(entries) - 1))
+    int t = array.get(entries, nextEntry)
+    if timenow - t <= daysBack * 86400000
+        string txt = "LEIF\n" + str.format_time(t, "dd/MM/yyyy", TZ) + "\n" + str.tostring(array.get(prices, nextEntry), "0.00")
+        label.new(bar_index, low, txt, style = label.style_label_up,
+             color = color.new(color.blue, 0), textcolor = color.white, size = size.normal)
+    nextEntry += 1

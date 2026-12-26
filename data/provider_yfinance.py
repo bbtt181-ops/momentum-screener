@@ -145,6 +145,54 @@ def fetch_ohlcv(ticker: str, years: int = 3, interval: str = "1d",
     return merged
 
 
+def fetch_live_quotes_batch(tickers: list[str]) -> dict[str, float | None]:
+    """
+    ADDITIVE (added for watchlist_monitor -- see WATCHLIST_MONITOR_IMPLEMENTATION_REPORT.md).
+    Does not change fetch_ohlcv/fetch_fundamentals above in any way.
+
+    Batch last-price lookup for the Monitor's Intraday/EOD checks, using
+    yfinance's own multi-ticker download instead of one request per
+    ticker (per the execution prompt's "prefer batch quote requests"
+    requirement). A single failed/delisted ticker never breaks the batch:
+    it simply comes back as None in the result dict, which the Monitor's
+    quote-failure handling already treats as a transient miss (logged,
+    retried next run, never invalidates a setup).
+
+    Returns {ticker: last_price_or_None}.
+    """
+    out: dict[str, float | None] = {t: None for t in tickers}
+    if not tickers:
+        return out
+    time.sleep(random.uniform(*REQUEST_DELAY_RANGE))
+    try:
+        raw = yf.download(
+            tickers=tickers,
+            period="1d",
+            interval="1m",
+            progress=False,
+            group_by="ticker",
+            threads=True,
+        )
+    except Exception:  # noqa: BLE001 - a batch failure must degrade to "no quotes this run", never raise
+        return out
+
+    if raw is None or raw.empty:
+        return out
+
+    for ticker in tickers:
+        try:
+            if len(tickers) == 1:
+                series = raw["Close"]
+            else:
+                series = raw[ticker]["Close"]
+            series = series.dropna()
+            if len(series):
+                out[ticker] = float(series.iloc[-1])
+        except Exception:  # noqa: BLE001 - per-ticker extraction failure -> None for that ticker only
+            out[ticker] = None
+    return out
+
+
 def fetch_fundamentals(ticker: str) -> dict:
     """Returns {'price', 'market_cap', 'avg_volume'} using yfinance's fast_info where possible."""
     time.sleep(random.uniform(*REQUEST_DELAY_RANGE))

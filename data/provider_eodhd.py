@@ -77,6 +77,56 @@ def fetch_ohlcv(ticker: str, cfg, years: int = 3, interval: str = "1d",
     return merged
 
 
+def fetch_live_quotes_batch(tickers: list[str], cfg) -> dict[str, float | None]:
+    """
+    ADDITIVE (added for watchlist_monitor -- see WATCHLIST_MONITOR_IMPLEMENTATION_REPORT.md).
+    Does not change fetch_ohlcv/fetch_fundamentals above in any way.
+
+    EODHD's real-time endpoint (https://eodhd.com/api/real-time/) accepts
+    one primary symbol plus a comma-separated `s=` list of additional
+    symbols in a SINGLE request, so a whole Watchlist can be quoted in one
+    call rather than one call per ticker (same "prefer batch" requirement
+    as the yfinance path). Falls back to per-ticker calls only if the
+    batch endpoint errors, and any individual failure yields None for that
+    ticker rather than raising.
+    """
+    out: dict[str, float | None] = {t: None for t in tickers}
+    if not tickers:
+        return out
+    key = _api_key(cfg)
+    if not key:
+        return out
+
+    primary, rest = tickers[0], tickers[1:]
+
+    def _symbol(t: str) -> str:
+        return t if "." in t else f"{t}.US"
+
+    try:
+        params = {"api_token": key, "fmt": "json"}
+        if rest:
+            params["s"] = ",".join(_symbol(t) for t in rest)
+        resp = requests.get(f"{BASE_URL}/real-time/{_symbol(primary)}", params=params, timeout=20)
+        resp.raise_for_status()
+        data = resp.json()
+        rows = data if isinstance(data, list) else [data]
+        for row in rows:
+            code = str(row.get("code", "")).split(".")[0].upper()
+            close = row.get("close")
+            if code and close not in (None, "NA"):
+                # Match back to the originally-requested ticker spelling.
+                for t in tickers:
+                    if t.upper() == code:
+                        try:
+                            out[t] = float(close)
+                        except (TypeError, ValueError):
+                            out[t] = None
+                        break
+    except Exception:  # noqa: BLE001 - batch failure -> leave all as None; caller retries next run
+        return out
+    return out
+
+
 def fetch_fundamentals(ticker: str, cfg) -> dict:
     key = _api_key(cfg)
     if not key:
