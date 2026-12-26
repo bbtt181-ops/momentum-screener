@@ -34,7 +34,7 @@ load_dotenv(SCRIPT_DIR / ".env")
 import scan_cache  # noqa: E402
 from config import ScreenerConfig  # noqa: E402
 
-from . import lifecycle, lock, trading_calendar  # noqa: E402
+from . import cloud_scan, lifecycle, lock, trading_calendar  # noqa: E402
 from .alerts import send_email_alert, send_calendar_alert  # noqa: E402
 from .config import MonitorConfig  # noqa: E402
 from .logging_util import MonitorLogger  # noqa: E402
@@ -157,6 +157,12 @@ def _run_cycle(monitor_cfg: MonitorConfig, mode: str, report: lifecycle.CycleRep
     scanner_cfg = ScreenerConfig()  # same defaults the dashboard/daily_scan.py use unless overridden there too
 
     cached = scan_cache.load_last_scan()
+    if cloud_scan.enabled():
+        # The daily scan runs in the cloud; use its newest result when it is
+        # newer than the local cache (see cloud_scan.py).
+        cloud_scan.refresh(monitor_cfg.state_dir, logger)
+        local_saved = _scan_saved_at_utc(cached) if cached else None
+        cached = cloud_scan.pick_newer(cached, local_saved, cloud_scan.load(monitor_cfg.state_dir))
     if cached is None:
         logger.log("No cached scan found (scan_cache.load_last_scan() returned None) -- nothing to monitor yet. "
                    "Run the Momentum Scanner (dashboard SCAN or daily_scan.py) at least once first.")

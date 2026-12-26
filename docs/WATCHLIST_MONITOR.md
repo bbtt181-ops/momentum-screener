@@ -209,3 +209,30 @@ See `WATCHLIST_MONITOR_IMPLEMENTATION_REPORT.md` section 19 for the complete lis
 - **Confirmed lifecycle:** a fresh EOD scanner `BREAKOUT` is not left in the active entry queue forever. After all enabled trigger-alert channels are durably successful (or disabled), it becomes terminal `CONFIRMED` with `terminal_reason=EOD_CONFIRMED` and is archived.
 - **State corruption:** an existing corrupt active-state file aborts the cycle rather than being treated as empty.
 - **Invalidation reason:** the Monitor preserves the pre-transition state so it correctly records whether invalidation happened before or after a trigger.
+
+
+## Using the cloud daily scan
+
+The daily scan runs in GitHub Actions, so the PC's `.cache/last_scan.pkl`
+no longer updates. After each scan the workflow uploads a slim copy
+(`monitor_export.py`, artifact `monitor-scan`, kept 5 days), and the
+Monitor downloads the newest one at most every 30 minutes
+(`watchlist_monitor/cloud_scan.py`). It uses that copy whenever it is newer
+than the local cache.
+
+Turn it on in `.env`:
+
+```
+WATCHLIST_MONITOR_CLOUD_SCAN=true
+```
+
+The download uses the GitHub credential git already has on the PC
+(`git credential fill`), so nothing new is stored. If HTTPS goes through an
+antivirus that re-signs certificates, point `WATCHLIST_MONITOR_CA_BUNDLE`
+(or `HTTPLIB2_CA_CERTS`) at a bundle that includes its root. Any failure is
+logged in `monitor_run.log` and the Monitor keeps using the scan it has.
+
+The cloud scan runs at about 21:00 Israel time (14:00 New York), before the
+close, so EOD confirmation in the 15:45-16:00 window may report
+`STALE_SCAN_FOR_EOD` when the scan is older than
+`WATCHLIST_MONITOR_MAX_EOD_SCAN_AGE_MINUTES`; setups are kept, not dropped.

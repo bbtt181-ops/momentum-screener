@@ -90,6 +90,21 @@ jobs:
         run: |
           if [ "$FORCE" = "true" ]; then python daily_scan.py --force; else python daily_scan.py; fi
 
+      # Slim, pickle-free copy of this scan for the Watchlist Monitor that
+      # runs on the PC (watchlist_monitor/cloud_scan.py downloads it).
+      - name: Export scan for the local watchlist monitor
+        if: success() && steps.gate.outputs.run == 'true'
+        run: python monitor_export.py monitor_scan.json.gz
+
+      - name: Upload scan for the local watchlist monitor
+        if: success() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitor-scan
+          path: monitor_scan.json.gz
+          if-no-files-found: ignore
+          retention-days: 5
+
       # Same role the local watchdog task had: if the scan crashed or the
       # summary email failed, send a short plain-text alert.
       - name: Watchdog alert on failure
