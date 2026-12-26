@@ -34,6 +34,7 @@ from urllib.parse import quote as _urlquote
 import mail_relay
 
 SMTP_HOST = "smtp.gmail.com"
+MAX_CHARTS = 6                     # charts per email (alerted first, then low volume)
 SMTP_PORT = 587
 
 
@@ -227,8 +228,20 @@ def _section(content: str, padding: str) -> str:
     return f'<tr><td dir="rtl" style="padding:{padding};text-align:right;">{content}</td></tr>'
 
 
+def _charts_html(charts: list[tuple[str, str]]) -> str:
+    """One image per (ticker, content-id): daily candles with the entry and stop lines."""
+    title = ('<h3 style="margin:0 0 10px 0;color:#ffffff;font-size:16px;">'
+             '📈 גרפים: קו כניסה (ירוק מקווקו) וסטופ (אדום)</h3>')
+    imgs = "".join(
+        f'<a href="https://www.tradingview.com/chart/?symbol={_urlquote(t.replace("-", "."))}&amp;interval=D" '
+        f'target="_blank"><img src="cid:{cid}" width="548" alt="{t}" '
+        f'style="display:block;width:100%;max-width:548px;border-radius:10px;margin:0 0 14px 0;" /></a>'
+        for t, cid in charts)
+    return title + imgs
+
+
 def build_html(alerts, held, ready, regime, cfg, scan_stats, quote: str | None, image_cid: str | None,
-               low_volume=None) -> str:
+               low_volume=None, charts=None) -> str:
     """Same look as the earlier emails: image, quote, headline, rounded tables, footer."""
     low_volume = low_volume or []
     def tickers(rows):
@@ -272,6 +285,8 @@ def build_html(alerts, held, ready, regime, cfg, scan_stats, quote: str | None, 
         sections.append(_section(grey(_low_volume_line(low_volume, cfg) + ", ".join(
             f'{_ticker_link(r["ticker"])} {_ltr(_row_facts(r)["relvol"])}' for r in low_volume), bottom=0),
             "0 26px 20px 26px"))
+    if charts:
+        sections.append(_section(_charts_html(charts), "0 26px 16px 26px"))
     if held and not alerts and not low_volume:
         sections.append(_section(
             grey("בבדיקה על 7 שנים, פריצות כשהשוק מתחת לממוצע 200 הימים היו חלשות.", bottom=4)
@@ -312,6 +327,17 @@ def send_breakout_email(sender: str, password: str, recipient: str, alerts: list
         pass
     image_cid = "header_image" if image_bytes else None
 
+    chart_parts = []                   # (ticker, content-id, png bytes)
+    try:
+        import chart_image
+        for r in (list(alerts) + list(low_volume or []))[:MAX_CHARTS]:
+            png = chart_image.render_levels_chart(r["ticker"], r.get("daily_df"), r.get("ideal_entry"),
+                                                  r.get("stop"), stop_pct=r.get("stop_pct"))
+            if png:
+                chart_parts.append((r["ticker"], f"chart_{len(chart_parts)}", png))
+    except Exception:  # noqa: BLE001 - a chart must never block the alert
+        pass
+
     msg = MIMEMultipart("related")
     msg["Subject"] = build_subject(alerts, held, low_volume)
     msg["From"] = sender
@@ -320,13 +346,18 @@ def send_breakout_email(sender: str, password: str, recipient: str, alerts: list
     alt.attach(MIMEText(build_plain_text(alerts, held, ready, regime, cfg, scan_stats, low_volume),
                         "plain", "utf-8"))
     alt.attach(MIMEText(build_html(alerts, held, ready, regime, cfg, scan_stats, quote, image_cid,
-                                   low_volume), "html", "utf-8"))
+                                   low_volume, [(t, cid) for t, cid, _ in chart_parts]), "html", "utf-8"))
     msg.attach(alt)
     if image_bytes:
         img = MIMEImage(image_bytes, _subtype="jpeg")
         img.add_header("Content-ID", f"<{image_cid}>")
         img.add_header("Content-Disposition", "inline", filename="header.jpg")
         msg.attach(img)
+    for t, cid, png in chart_parts:
+        part = MIMEImage(png, _subtype="png")
+        part.add_header("Content-ID", f"<{cid}>")
+        part.add_header("Content-Disposition", "inline", filename=f"{t}.png")
+        msg.attach(part)
     try:
         # GitHub Actions runners can't reach Gmail SMTP -> use the HTTPS relay there.
         if smtp_factory is None and mail_relay.is_configured():
