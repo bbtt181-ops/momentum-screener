@@ -1,13 +1,16 @@
-# Runs daily_scan.py in the cloud (GitHub Actions) at 22:00 Israel time,
-# Monday-Friday. Replaces the local Windows Scheduled Tasks
-# "MomentumScreenerDailyScan" and "MomentumScreenerWatchdog".
+# Runs daily_scan.py in the cloud (GitHub Actions) at about 21:00 Israel time
+# (14:00 New York, before the close), Monday-Friday. The scan projects today's
+# volume to a full day and says in the email that the data is pre-close.
+# Replaces the local Windows Scheduled Tasks "MomentumScreenerDailyScan" and
+# "MomentumScreenerWatchdog".
 #
-# GitHub cron is UTC-only, so there are two entries -- 19:07 UTC (= 22:07
-# in Israel summer time, UTC+3) and 20:07 UTC (= 22:07 in Israel winter
-# time, UTC+2). Minute 7, not 0: top-of-the-hour schedules are the most
-# delayed on GitHub (the first scheduled run started 3h20m late) -- and the "Check Israel time" step lets only the one that
-# matches today's offset continue. Manual runs (Run workflow button) always
-# go ahead.
+# GitHub cron is UTC-only, so there are two entries -- 17:53 UTC (= 20:53
+# in Israel summer time, UTC+3) and 18:53 UTC (= 20:53 in Israel winter
+# time, UTC+2). Minute 53, not 0: top-of-the-hour schedules are the most
+# delayed on GitHub (the first scheduled run started 3h20m late), so the run
+# usually starts around 21:00. The "Check Israel time" step lets only the one
+# that matches today's offset continue. Manual runs (Run workflow button)
+# always go ahead.
 #
 # Required repository secrets (Settings -> Secrets and variables -> Actions):
 #   GMAIL_SENDER_ADDRESS, GMAIL_APP_PASSWORD, ALERT_RECIPIENT_ADDRESS
@@ -19,8 +22,8 @@ name: Daily scan
 
 on:
   schedule:
-    - cron: "7 19 * * 1-5"
-    - cron: "7 20 * * 1-5"
+    - cron: "53 17 * * 1-5"
+    - cron: "53 18 * * 1-5"
   workflow_dispatch:
     inputs:
       force:
@@ -52,8 +55,8 @@ jobs:
           echo "Israel UTC offset today: $offset, trigger: '${{ github.event.schedule }}'"
           run=true
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "$offset" = "+0300" ] && [ "${{ github.event.schedule }}" != "7 19 * * 1-5" ]; then run=false; fi
-            if [ "$offset" = "+0200" ] && [ "${{ github.event.schedule }}" != "7 20 * * 1-5" ]; then run=false; fi
+            if [ "$offset" = "+0300" ] && [ "${{ github.event.schedule }}" != "53 17 * * 1-5" ]; then run=false; fi
+            if [ "$offset" = "+0200" ] && [ "${{ github.event.schedule }}" != "53 18 * * 1-5" ]; then run=false; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 

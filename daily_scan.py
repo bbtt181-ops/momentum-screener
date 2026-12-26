@@ -163,6 +163,23 @@ def main() -> int:
         import breakout_alerts
         regime = breakout_alerts.market_regime(cfg)
         log(f"Market check: {regime}")
+        # Scan during the session (21:00 Israel = 14:00 New York): today's bar is not closed yet,
+        # so today's volume is projected to a full day before the volume threshold is applied.
+        frac = data_guard.session_fraction()
+        intraday_note = None
+        if frac is not None and frac > 0.05:
+            today_ny = data_guard.now_ny().date()
+            projected = 0
+            for r in ok_results:
+                vol = r.get("volume") or {}
+                if r.get("last_bar_date") == today_ny and vol.get("RelativeVolume") is not None:
+                    vol["RelativeVolume"] = round(float(vol["RelativeVolume"]) / frac, 2)
+                    projected += 1
+            ny_time = data_guard.now_ny().strftime("%H:%M")
+            intraday_note = (f"הנתונים מ-{ny_time} בניו יורק, לפני סגירת המסחר ({frac:.0%} מהיום). "
+                             f"הווליום היחסי מוערך ליום מלא, והפריצות עוד לא סופיות.")
+            log(f"Intraday scan at {ny_time} New York ({frac:.0%} of the session): "
+                f"projected today's volume for {projected} stock(s).")
         breakouts = breakout_alerts.select_breakouts(ok_results)
         alerts, held = breakout_alerts.alerts_and_held(breakouts, regime, cfg)
         alerts, low_volume = breakout_alerts.split_low_volume(alerts, cfg)
@@ -170,7 +187,8 @@ def main() -> int:
         log(f"{len(breakouts)} breakout(s) today: {', '.join(r['ticker'] for r in breakouts) or 'none'}; "
             f"{len(alerts)} alerted, {len(held)} held back by the market filter, "
             f"{len(low_volume)} on low volume.")
-        scan_stats = {"total": len(tickers), "scored": len(ok_results), "skipped": len(errored)}
+        scan_stats = {"total": len(tickers), "scored": len(ok_results), "skipped": len(errored),
+                      "intraday_note": intraday_note}
         sent, msg = breakout_alerts.send_breakout_email(sender, password, recipient, alerts, held, ready,
                                                         regime, cfg, scan_stats=scan_stats,
                                                         low_volume=low_volume)

@@ -68,6 +68,31 @@ def nyse_holidays(year: int) -> set[dt.date]:
     return days
 
 
+def nyse_early_closes(year: int) -> set[dt.date]:
+    """Regular 13:00 closes: day before Independence Day, day after Thanksgiving, Christmas Eve."""
+    days = {_nth_weekday(year, 11, 3, 4) + dt.timedelta(days=1)}
+    july3, dec24 = dt.date(year, 7, 3), dt.date(year, 12, 24)
+    if july3.weekday() < 4 and july3 not in nyse_holidays(year):    # Mon-Thu, not the observed holiday
+        days.add(july3)
+    if dec24.weekday() < 5 and dec24 not in nyse_holidays(year):
+        days.add(dec24)
+    return days
+
+
+def session_fraction(now: pd.Timestamp | None = None) -> float | None:
+    """Share of today's regular session already traded (0-1), or None when the market is not open now."""
+    now = now if now is not None else now_ny()
+    d = now.date()
+    if not is_trading_day(d):
+        return None
+    open_min = 9 * 60 + 30
+    close_min = 13 * 60 if d in nyse_early_closes(d.year) else 16 * 60
+    minute = now.hour * 60 + now.minute
+    if minute <= open_min or minute >= close_min:
+        return None
+    return (minute - open_min) / (close_min - open_min)
+
+
 def is_trading_day(d: dt.date) -> bool:
     return d.weekday() < 5 and d not in nyse_holidays(d.year)
 

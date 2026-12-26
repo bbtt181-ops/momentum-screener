@@ -175,6 +175,8 @@ def _low_volume_line(low_volume: list[dict], cfg) -> str:
 def build_plain_text(alerts, held, ready, regime, cfg, scan_stats, low_volume=None) -> str:
     low_volume = low_volume or []
     lines = [_market_line(regime, cfg), ""]
+    if scan_stats and scan_stats.get("intraday_note"):
+        lines = ["⏱️ " + scan_stats["intraday_note"]] + lines
     if alerts or low_volume:
         if alerts:
             lines.append(f"פריצות היום ({len(alerts)}):")
@@ -270,6 +272,9 @@ def build_html(alerts, held, ready, regime, cfg, scan_stats, quote: str | None, 
         intro += grey(f'נסרקו {scan_stats.get("total", "?")} מניות ({scan_stats.get("scored", "?")} נבדקו, '
                       f'{scan_stats.get("skipped", 0)} דולגו).', bottom=4)
     intro += grey(_market_line(regime, cfg), bottom=4)
+    if scan_stats and scan_stats.get("intraday_note"):
+        intro += ('<p style="margin:8px 0 4px 0;color:#ffcc66;font-size:13px;line-height:1.6;">'
+                  f'⏱️ {scan_stats["intraday_note"]}</p>')
 
     sections = [_section(intro, "22px 26px 14px 26px")]
     if alerts:
