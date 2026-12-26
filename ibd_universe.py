@@ -20,6 +20,7 @@ seed universe.
 from __future__ import annotations
 
 import re
+import traceback
 from pathlib import Path
 
 TRADING_JOURNAL_SHEET_ID = "1chNDv_NP7wUF4wAQGfuOQWGuATwQKBQkfxcPjYYrwak"  # "סוחר עלPRO"
@@ -45,13 +46,30 @@ def load_ibd50_tickers() -> tuple[list[str], str]:
         scopes = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
         creds = Credentials.from_service_account_file(str(SERVICE_ACCOUNT_PATH), scopes=scopes)
         client = gspread.authorize(creds)
-        sheet = client.open_by_key(TRADING_JOURNAL_SHEET_ID).worksheet(IBD50_TAB_NAME)
+        spreadsheet = client.open_by_key(TRADING_JOURNAL_SHEET_ID)
+
+        # Tab-name lookup is case-insensitive/whitespace-tolerant, since a
+        # tiny mismatch (e.g. "IBD50" vs "ibd50") would otherwise silently
+        # fall back to the seed-only universe with a cryptic error.
+        target = IBD50_TAB_NAME.strip().lower()
+        all_titles = [ws.title for ws in spreadsheet.worksheets()]
+        match = next((t for t in all_titles if t.strip().lower() == target), None)
+        if match is None:
+            return [], (f"failed: no tab named '{IBD50_TAB_NAME}' found. "
+                         f"Actual tabs in this sheet: {all_titles}")
+
+        sheet = spreadsheet.worksheet(match)
         column_a = sheet.col_values(1)
 
         tickers = sorted({
             v.strip().upper() for v in column_a
             if v and _TICKER_RE.match(v.strip().upper())
         })
-        return tickers, f"loaded {len(tickers)} tickers from '{IBD50_TAB_NAME}' tab."
+        return tickers, f"loaded {len(tickers)} tickers from '{match}' tab."
     except Exception as e:  # noqa: BLE001 - a broken IBD50 pull must never block the seed-list scan
-        return [], f"failed: {e}"
+        # Include the full traceback (last few frames) so a bare/empty
+        # exception (e.g. an empty PermissionError with no message) still
+        # points at the exact library call that raised it, instead of just
+        # the exception type/repr which can be uninformative on its own.
+        tb = traceback.format_exc(limit=6)
+        return [], f"failed: {type(e).__name__}: {e!r}\n{tb}"
