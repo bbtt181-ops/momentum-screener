@@ -90,6 +90,9 @@ def main() -> int:
     if data_guard.is_weekend_ny() and "--force" not in sys.argv:
         log("Weekend in New York -- no new market data, skipping (run with --force to test).")
         return 0
+    if data_guard.is_market_holiday_ny() and "--force" not in sys.argv:
+        log("US market holiday -- no new market data, skipping (run with --force to test).")
+        return 0
 
     cfg = ScreenerConfig()
     # OVERRIDES -- uncomment / edit if you want the scheduled scan to differ
@@ -162,12 +165,15 @@ def main() -> int:
         log(f"Market check: {regime}")
         breakouts = breakout_alerts.select_breakouts(ok_results)
         alerts, held = breakout_alerts.alerts_and_held(breakouts, regime, cfg)
+        alerts, low_volume = breakout_alerts.split_low_volume(alerts, cfg)
         ready = breakout_alerts.select_ready(ok_results, cfg.alert_ready_watchlist_max)
         log(f"{len(breakouts)} breakout(s) today: {', '.join(r['ticker'] for r in breakouts) or 'none'}; "
-            f"{len(alerts)} alerted, {len(held)} held back by the market filter.")
+            f"{len(alerts)} alerted, {len(held)} held back by the market filter, "
+            f"{len(low_volume)} on low volume.")
         scan_stats = {"total": len(tickers), "scored": len(ok_results), "skipped": len(errored)}
         sent, msg = breakout_alerts.send_breakout_email(sender, password, recipient, alerts, held, ready,
-                                                        regime, cfg, scan_stats=scan_stats)
+                                                        regime, cfg, scan_stats=scan_stats,
+                                                        low_volume=low_volume)
         log(("Email sent: " if sent else "Email FAILED: ") + msg)
         if REPORT_TO_ADAM:
             adam_ok, adam_msg = adam_log.report_to_adam(scan_stats, alerts, sent, msg)

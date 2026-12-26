@@ -27,6 +27,58 @@ STALE_MAX_BUSINESS_DAYS_BEHIND = 1     # allows one market holiday
 STALE_SHARE_ABORT = 0.20               # more than 20% stale -> stop, warn instead of alerting
 
 
+def _observed(d: dt.date) -> dt.date:
+    """Saturday holiday -> Friday, Sunday holiday -> Monday (NYSE rule)."""
+    if d.weekday() == 5:
+        return d - dt.timedelta(days=1)
+    if d.weekday() == 6:
+        return d + dt.timedelta(days=1)
+    return d
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> dt.date:
+    """n-th weekday (Mon=0) of the month; n=-1 is the last one."""
+    if n > 0:
+        d = dt.date(year, month, 1)
+        d += dt.timedelta(days=(weekday - d.weekday()) % 7)
+        return d + dt.timedelta(weeks=n - 1)
+    nxt = dt.date(year + (month == 12), month % 12 + 1, 1)
+    d = nxt - dt.timedelta(days=1)
+    return d - dt.timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def nyse_holidays(year: int) -> set[dt.date]:
+    """Full-day NYSE closures for a year (regular rules; one-off closures are not included)."""
+    from dateutil.easter import easter
+    days = {
+        _nth_weekday(year, 1, 0, 3),                 # Martin Luther King Jr. Day
+        _nth_weekday(year, 2, 0, 3),                 # Washington's Birthday
+        easter(year) - dt.timedelta(days=2),         # Good Friday
+        _nth_weekday(year, 5, 0, -1),                # Memorial Day
+        _observed(dt.date(year, 7, 4)),              # Independence Day
+        _nth_weekday(year, 9, 0, 1),                 # Labor Day
+        _nth_weekday(year, 11, 3, 4),                # Thanksgiving
+        _observed(dt.date(year, 12, 25)),            # Christmas
+    }
+    if year >= 2022:
+        days.add(_observed(dt.date(year, 6, 19)))   # Juneteenth
+    new_year = dt.date(year, 1, 1)
+    if new_year.weekday() != 5:                      # a Saturday New Year's Day is not made up on Friday
+        days.add(_observed(new_year))
+    return days
+
+
+def is_trading_day(d: dt.date) -> bool:
+    return d.weekday() < 5 and d not in nyse_holidays(d.year)
+
+
+def is_market_holiday_ny(now: pd.Timestamp | None = None) -> bool:
+    """True on a weekday when the NYSE is closed for a holiday (New York date)."""
+    now = now if now is not None else now_ny()
+    d = now.date()
+    return d.weekday() < 5 and d in nyse_holidays(d.year)
+
+
 def now_ny() -> pd.Timestamp:
     return pd.Timestamp.now(tz=NY_TZ)
 
@@ -37,12 +89,12 @@ def is_weekend_ny(now: pd.Timestamp | None = None) -> bool:
 
 
 def expected_session_date(now: pd.Timestamp | None = None) -> dt.date:
-    """Latest weekday whose session has opened in New York (holidays not known here)."""
+    """Latest NYSE trading day whose session has opened in New York (weekends and holidays skipped)."""
     now = now if now is not None else now_ny()
     d = now.date()
-    if now.weekday() < 5 and (now.hour, now.minute) < (9, 30):
+    if is_trading_day(d) and (now.hour, now.minute) < (9, 30):
         d -= dt.timedelta(days=1)
-    while d.weekday() >= 5:
+    while not is_trading_day(d):
         d -= dt.timedelta(days=1)
     return d
 
@@ -52,7 +104,8 @@ def business_days_behind(last_bar: dt.date | None, expected: dt.date) -> int | N
         return None
     if last_bar >= expected:
         return 0
-    return int(np.busday_count(last_bar, expected))
+    holidays = sorted(nyse_holidays(last_bar.year) | nyse_holidays(expected.year))
+    return int(np.busday_count(last_bar, expected, holidays=holidays))
 
 
 def is_stale(last_bar: dt.date | None, fresh: bool | None, expected: dt.date) -> bool:

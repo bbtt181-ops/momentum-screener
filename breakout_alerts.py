@@ -91,6 +91,22 @@ def alerts_and_held(breakouts: list[dict], regime: dict, cfg) -> tuple[list[dict
     return breakouts, []
 
 
+def _rel_volume(r: dict):
+    try:
+        return float((r.get("volume") or {}).get("RelativeVolume"))
+    except (TypeError, ValueError):
+        return None
+
+
+def split_low_volume(alerts: list[dict], cfg) -> tuple[list[dict], list[dict]]:
+    """Splits alerted breakouts into (volume ok, low volume). Unknown volume stays alerted."""
+    minimum = float(getattr(cfg, "breakout_alert_min_rel_volume", 0) or 0)
+    if minimum <= 0:
+        return alerts, []
+    low = [r for r in alerts if _rel_volume(r) is not None and _rel_volume(r) < minimum]
+    return [r for r in alerts if r not in low], low
+
+
 # ---------------------------------------------------------------- formatting
 def _f(x, nd=2, suffix=""):
     try:
@@ -141,21 +157,34 @@ def _market_line(regime: dict, cfg) -> str:
     return (f"{sym} סגר על {_f(regime['close'])}, {word}ממוצע {days} הימים ({_f(regime['sma'])}).")
 
 
-def build_subject(alerts: list[dict], held: list[dict]) -> str:
+def build_subject(alerts: list[dict], held: list[dict], low_volume: list[dict] | None = None) -> str:
     if alerts:
         return f"🚀 Momentum Screener: {len(alerts)} breakout(s) today"
+    if low_volume:
+        return f"📉 Momentum Screener: {len(low_volume)} breakout(s) on low volume -- no alert"
     if held:
         return f"🛑 Momentum Screener: market below 200-day average -- {len(held)} breakout(s) held back"
     return "🔍 Momentum Screener: Daily scan complete -- no breakouts today"
 
 
-def build_plain_text(alerts, held, ready, regime, cfg, scan_stats) -> str:
+def _low_volume_line(low_volume: list[dict], cfg) -> str:
+    return (f"פרצו בווליום נמוך (מתחת ל-{_f(cfg.breakout_alert_min_rel_volume, 1, 'x')}, בלי התראה): ")
+
+
+def build_plain_text(alerts, held, ready, regime, cfg, scan_stats, low_volume=None) -> str:
+    low_volume = low_volume or []
     lines = [_market_line(regime, cfg), ""]
-    if alerts:
-        lines.append(f"פריצות היום ({len(alerts)}):")
-        for r in map(_row_facts, alerts):
-            lines.append(f"- {r['ticker']}: סגירה {r['close']}, כניסה {r['entry']}, סטופ {r['stop']} "
-                         f"({r['stop_pct']}), ווליום יחסי {r['relvol']}, בסיס {r['days']} ימים בעומק {r['depth']}")
+    if alerts or low_volume:
+        if alerts:
+            lines.append(f"פריצות היום ({len(alerts)}):")
+            for r in map(_row_facts, alerts):
+                lines.append(f"- {r['ticker']}: סגירה {r['close']}, כניסה {r['entry']}, סטופ {r['stop']} "
+                             f"({r['stop_pct']}), ווליום יחסי {r['relvol']}, בסיס {r['days']} ימים בעומק {r['depth']}")
+        else:
+            lines.append("אין פריצות עם ווליום מספיק היום.")
+        if low_volume:
+            lines.append(_low_volume_line(low_volume, cfg) + ", ".join(
+                f"{x['ticker']} ({x['relvol']})" for x in map(_row_facts, low_volume)))
     elif held:
         lines.append("השוק בירידה, ולכן אין התראות היום. בבדיקה על 7 שנים, פריצות במצב כזה היו חלשות.")
         lines.append("פרצו היום (לידיעה בלבד): " + ", ".join(r["ticker"] for r in held))
@@ -198,8 +227,10 @@ def _section(content: str, padding: str) -> str:
     return f'<tr><td dir="rtl" style="padding:{padding};text-align:right;">{content}</td></tr>'
 
 
-def build_html(alerts, held, ready, regime, cfg, scan_stats, quote: str | None, image_cid: str | None) -> str:
+def build_html(alerts, held, ready, regime, cfg, scan_stats, quote: str | None, image_cid: str | None,
+               low_volume=None) -> str:
     """Same look as the earlier emails: image, quote, headline, rounded tables, footer."""
+    low_volume = low_volume or []
     def tickers(rows):
         return ", ".join(_ticker_link(r["ticker"]) for r in rows)
 
@@ -208,6 +239,8 @@ def build_html(alerts, held, ready, regime, cfg, scan_stats, quote: str | None, 
 
     if alerts:
         headline = f"🚀 {len(alerts)} פריצות היום"
+    elif low_volume:
+        headline = "📉 היו פריצות היום, אבל בווליום נמוך"
     elif held:
         headline = "🛑 השוק בירידה, ולכן אין התראות היום"
     elif ready:
@@ -235,7 +268,11 @@ def build_html(alerts, held, ready, regime, cfg, scan_stats, quote: str | None, 
                          _ltr(x["relvol"]), _ltr(f'{x["days"]}d / {x["depth"]}')])
         sections.append(_section(grey(tickers(alerts)) + _table_html(
             ["Date", "Ticker", "Price", "Ideal Entry", "Stop", "Stop %", "Rel Vol", "Base"], rows), "0 26px 26px 26px"))
-    elif held:
+    if low_volume:
+        sections.append(_section(grey(_low_volume_line(low_volume, cfg) + ", ".join(
+            f'{_ticker_link(r["ticker"])} {_ltr(_row_facts(r)["relvol"])}' for r in low_volume), bottom=0),
+            "0 26px 20px 26px"))
+    if held and not alerts and not low_volume:
         sections.append(_section(
             grey("בבדיקה על 7 שנים, פריצות כשהשוק מתחת לממוצע 200 הימים היו חלשות.", bottom=4)
             + grey("פרצו היום (לידיעה בלבד): " + tickers(held), bottom=0), "0 26px 26px 26px"))
@@ -264,7 +301,7 @@ def build_html(alerts, held, ready, regime, cfg, scan_stats, quote: str | None, 
 # ---------------------------------------------------------------- sending
 def send_breakout_email(sender: str, password: str, recipient: str, alerts: list[dict], held: list[dict],
                         ready: list[dict], regime: dict, cfg, scan_stats: dict | None = None,
-                        smtp_factory=None) -> tuple[bool, str]:
+                        smtp_factory=None, low_volume=None) -> tuple[bool, str]:
     quote = image_bytes = None
     try:
         import notify
@@ -276,12 +313,14 @@ def send_breakout_email(sender: str, password: str, recipient: str, alerts: list
     image_cid = "header_image" if image_bytes else None
 
     msg = MIMEMultipart("related")
-    msg["Subject"] = build_subject(alerts, held)
+    msg["Subject"] = build_subject(alerts, held, low_volume)
     msg["From"] = sender
     msg["To"] = recipient
     alt = MIMEMultipart("alternative")
-    alt.attach(MIMEText(build_plain_text(alerts, held, ready, regime, cfg, scan_stats), "plain", "utf-8"))
-    alt.attach(MIMEText(build_html(alerts, held, ready, regime, cfg, scan_stats, quote, image_cid), "html", "utf-8"))
+    alt.attach(MIMEText(build_plain_text(alerts, held, ready, regime, cfg, scan_stats, low_volume),
+                        "plain", "utf-8"))
+    alt.attach(MIMEText(build_html(alerts, held, ready, regime, cfg, scan_stats, quote, image_cid,
+                                   low_volume), "html", "utf-8"))
     msg.attach(alt)
     if image_bytes:
         img = MIMEImage(image_bytes, _subtype="jpeg")

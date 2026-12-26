@@ -225,6 +225,9 @@ class ScreenerConfig:
     market_filter_sma_days: int = 200
     breakout_alert_when_market_down: str = "hold"   # "hold" = list them without alerting | "send"
     alert_ready_watchlist_max: int = 10       # READY stocks listed "for watching only" (0 = none)
+    # Breakouts below this relative volume are listed "for information" without an alert
+    # (added 26.12.2026). 0 = no volume threshold.
+    breakout_alert_min_rel_volume: float = 1.4
 
     def as_dict(self) -> dict:
         return asdict(self)
