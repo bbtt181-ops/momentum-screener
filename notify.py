@@ -32,11 +32,14 @@ image pipeline to go wrong.
 
 from __future__ import annotations
 
+import datetime as dt
 import random
 import smtplib
+import traceback
 from email.mime.multipart import MIMEMultipart
 from email.mime.image import MIMEImage
 from email.mime.text import MIMEText
+from email.header import Header
 
 import imagegen
 import mail_relay
@@ -73,11 +76,25 @@ MOTIVATIONAL_QUOTES = [
 ]
 
 
+def _row_date(result: dict) -> str:
+    """Return the result date for display, falling back to today's local date."""
+    value = result.get("date") or result.get("scan_date") or result.get("signal_date")
+    if isinstance(value, (dt.datetime, dt.date)):
+        return value.strftime("%d/%m/%Y")
+    if value:
+        try:
+            return dt.datetime.fromisoformat(str(value)).strftime("%d/%m/%Y")
+        except ValueError:
+            return str(value)
+    return dt.date.today().strftime("%d/%m/%Y")
+
+
 def _format_results_rows_html(results: list[dict]) -> str:
     rows = []
     for r in results:
         rows.append(f"""
         <tr>
+          <td style="padding:10px 14px;border-bottom:1px solid #2a2a3d;color:#f5f5f7;white-space:nowrap;">{_row_date(r)}</td>
           <td style="padding:10px 14px;border-bottom:1px solid #2a2a3d;font-weight:700;color:#f5f5f7;">{r['ticker']}</td>
           <td style="padding:10px 14px;border-bottom:1px solid #2a2a3d;color:#f5f5f7;">{r['grade']}</td>
           <td style="padding:10px 14px;border-bottom:1px solid #2a2a3d;color:#f5f5f7;">{r['setup_score']}</td>
@@ -98,6 +115,7 @@ def _format_watchlist_rows_html(results: list[dict]) -> str:
         resistance = r.get("resistance")
         rows.append(f"""
         <tr>
+          <td style="padding:10px 14px;border-bottom:1px solid #2a2a3d;color:#f5f5f7;white-space:nowrap;">{_row_date(r)}</td>
           <td style="padding:10px 14px;border-bottom:1px solid #2a2a3d;font-weight:700;color:#f5f5f7;">{r['ticker']}</td>
           <td style="padding:10px 14px;border-bottom:1px solid #2a2a3d;color:#f5f5f7;">{r['grade']}</td>
           <td style="padding:10px 14px;border-bottom:1px solid #2a2a3d;color:#f5f5f7;">{r['setup_score']}</td>
@@ -135,6 +153,7 @@ def _watchlist_block_html(watchlist_results: list[dict], top_padding: int = 18) 
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
                        style="border-collapse:collapse;background-color:#1f1f30;border-radius:10px;overflow:hidden;">
                   <tr style="background-color:#2a2a40;">
+                    <th style="padding:10px 14px;text-align:right;color:#c9c9e0;font-size:13px;">Date</th>
                     <th style="padding:10px 14px;text-align:right;color:#c9c9e0;font-size:13px;">Ticker</th>
                     <th style="padding:10px 14px;text-align:right;color:#c9c9e0;font-size:13px;">Grade</th>
                     <th style="padding:10px 14px;text-align:right;color:#c9c9e0;font-size:13px;">Score</th>
@@ -183,6 +202,7 @@ def _reached_entry_block_html(reached_rows: list[dict]) -> str:
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
                        style="border-collapse:collapse;background-color:#2a1f10;border:1px solid #4a3010;border-radius:10px;overflow:hidden;">
                   <tr style="background-color:#3a2a10;">
+                    <th style="padding:10px 14px;text-align:right;color:#ffd699;font-size:13px;">Date</th>
                     <th style="padding:10px 14px;text-align:right;color:#ffd699;font-size:13px;">Ticker</th>
                     <th style="padding:10px 14px;text-align:right;color:#ffd699;font-size:13px;">Grade</th>
                     <th style="padding:10px 14px;text-align:right;color:#ffd699;font-size:13px;">Score</th>
@@ -220,6 +240,7 @@ def build_html_email(qualifying_results: list[dict], quote: str, image_cid: str 
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
                        style="border-collapse:collapse;background-color:#1f1f30;border-radius:10px;overflow:hidden;">
                   <tr style="background-color:#2a2a40;">
+                    <th style="padding:10px 14px;text-align:right;color:#c9c9e0;font-size:13px;">Date</th>
                     <th style="padding:10px 14px;text-align:right;color:#c9c9e0;font-size:13px;">Ticker</th>
                     <th style="padding:10px 14px;text-align:right;color:#c9c9e0;font-size:13px;">Grade</th>
                     <th style="padding:10px 14px;text-align:right;color:#c9c9e0;font-size:13px;">Score</th>
@@ -302,7 +323,7 @@ def _watchlist_lines_generic(rows: list[dict]) -> str:
         ideal_entry_str = f"${ideal_entry:.2f}" if ideal_entry else "n/a"
         dist_str = f"{dist * 100:+.2f}%" if dist is not None else "n/a"
         lines.append(
-            f"{r['ticker']} -- Score {r['setup_score']} ({r['grade']}) -- Price ${r['price']:.2f} "
+            f"{_row_date(r)} -- {r['ticker']} -- Score {r['setup_score']} ({r['grade']}) -- Price ${r['price']:.2f} "
             f"-- Resistance {resistance_str} -- Ideal Entry {ideal_entry_str} -- Distance {dist_str}"
         )
     return "\n".join(lines)
@@ -333,7 +354,7 @@ def build_plain_text_email(qualifying_results: list[dict], quote: str, scan_stat
         return (f'"{quote}"\n\nלא נמצאו היום סטאפים בדירוג A+/A. {stats_line}\n'
                 f'הסריקה תרוץ שוב מחר.')
     lines = [
-        f"{r['ticker']} -- Grade {r['grade']} -- Score {r['setup_score']} -- Status {r['status']} "
+        f"{_row_date(r)} -- {r['ticker']} -- Grade {r['grade']} -- Score {r['setup_score']} -- Status {r['status']} "
         f"-- Ideal Entry ${r['ideal_entry']:.2f} -- Stop ${r['stop']:.2f} ({r['stop_pct']:.2f}%)"
         for r in qualifying_results
     ]
@@ -390,13 +411,21 @@ def send_grade_alert_email(sender: str, password: str, recipient: str,
 
     msg = MIMEMultipart("related")
     if qualifying_results:
-        msg["Subject"] = f"🚀 Momentum Screener: {len(qualifying_results)} setup(s) found today"
+        subject_text = f"🚀 Momentum Screener: {len(qualifying_results)} setup(s) found today"
     elif reached_entry:
-        msg["Subject"] = f"🔔 Momentum Screener: {len(reached_entry)} READY setup(s) reached entry!"
+        subject_text = f"🔔 Momentum Screener: {len(reached_entry)} READY setup(s) reached entry!"
     elif watchlist_results:
-        msg["Subject"] = f"📋 Momentum Screener: {len(watchlist_results)} READY setup(s) to watch"
+        subject_text = f"📋 Momentum Screener: {len(watchlist_results)} READY setup(s) to watch"
     else:
-        msg["Subject"] = "🔍 Momentum Screener: Daily scan complete -- no A+/A setups today"
+        subject_text = "🔍 Momentum Screener: Daily scan complete -- no A+/A setups today"
+    # Wrap in Header(..., "utf-8") -- msg["Subject"] = "<raw emoji string>" on the
+    # legacy MIMEMultipart/Message class does NOT auto-encode non-ASCII headers,
+    # so smtplib's ascii-only render of msg.as_string() blows up with
+    # "'ascii' codec can't encode characters..." the moment a subject actually
+    # contains a non-ASCII char (e.g. the emoji prefixes here). Header() forces
+    # proper RFC 2047 encoding so this always sends regardless of which branch
+    # (and which emoji) is chosen above.
+    msg["Subject"] = str(Header(subject_text, "utf-8"))
     msg["From"] = sender
     msg["To"] = recipient
 
@@ -419,7 +448,15 @@ def send_grade_alert_email(sender: str, password: str, recipient: str,
         _smtp_send(sender, password, recipient, msg.as_string())
         return True, f"Email sent to {recipient}."
     except Exception as e:  # noqa: BLE001
-        return False, f"Email failed: {e}"
+        # 3/9 + 4/9: the previous one-line "Email failed: {e}" wasn't enough to
+        # pin down where a UnicodeEncodeError was actually coming from (the
+        # msg["Subject"]/Header() fix from 2/9 did NOT stop the same error from
+        # recurring on 3/9 -- so the real cause is somewhere else in this
+        # function, not the subject line). Logging the full traceback here
+        # means the NEXT failure (if any) points straight at the exact
+        # line/statement instead of another guess.
+        tb = traceback.format_exc()
+        return False, f"Email failed: {e}\n--- traceback ---\n{tb}"
 
 
 def _smtp_send(sender: str, password: str, recipient: str, raw: str) -> None:
