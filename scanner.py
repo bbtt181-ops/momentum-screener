@@ -8,6 +8,7 @@ Streamlit app and any future CLI/tests just call scan_ticker()/scan_universe().
 from __future__ import annotations
 
 import datetime as dt
+import time
 import traceback
 
 import pandas as pd
@@ -28,6 +29,8 @@ from scoring.status import determine_status
 from scoring.setup_score import compute_entry_quality, compute_setup_score
 from scoring.explain import build_explanation
 import data_guard
+from scoring import benchmark as benchmark_mod
+from scoring import grade_rules
 
 MIN_BARS_REQUIRED = 80  # need enough history for EMA50 + lookback windows to be meaningful
 
@@ -63,6 +66,14 @@ def scan_ticker(ticker: str, cfg: ScreenerConfig, as_of: dt.date | None = None) 
     return result
 
 
+def _finalize(result: dict, cfg: ScreenerConfig) -> dict:
+    """Status/grade consistency rules (scoring/grade_rules.py), then the WHY text."""
+    grade_rules.apply_rules(result, cfg)
+    if result.get("ok"):
+        result["explanation"] = build_explanation(result)
+    return result
+
+
 def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
                          as_of: dt.date | None = None) -> dict:
     """
@@ -85,8 +96,10 @@ def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
 
         if getattr(cfg, "base_engine", "v1") == "v2":
             import scanner_v2
-            return scanner_v2.build_result(ticker, daily, weekly, cfg, as_of, result)
+            result = scanner_v2.build_result(ticker, daily, weekly, cfg, as_of, result)
+            return _finalize(result, cfg)
 
+        rs = benchmark_mod.relative_strength(daily)
         first_leg_date = most_recent_first_leg_date(daily)
         current_row = daily.iloc[-1]
         prev_row = daily.iloc[-2]
@@ -152,6 +165,7 @@ def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
             "volume": volume_result["VolumeScore"],
             "entry_quality": entry_quality,
             "stop_quality": stop_quality,
+            "relative_strength": rs["score"],
         }
         setup = compute_setup_score(components, cfg, status=status)
 
@@ -215,11 +229,11 @@ def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
             "resistance_detail": resistance_result,
             "breakout": breakout_result,
             "volume": volume_result,
+            "rs": rs,
             "daily_df": daily,
             "weekly_df": weekly,
         })
-        result["explanation"] = build_explanation(result)
-        return result
+        return _finalize(result, cfg)
 
     except Exception as e:  # noqa: BLE001 - keep scanning the rest of the universe on a single failure
         result["ok"] = False
@@ -227,12 +241,32 @@ def scan_ticker_from_df(ticker: str, daily: pd.DataFrame, cfg: ScreenerConfig,
         return result
 
 
+# Timing/download stats of the last scan_universe call, for the dashboard.
+LAST_SCAN_STATS: dict = {}
+
+
 def scan_universe(tickers: list[str], cfg: ScreenerConfig, as_of: dt.date | None = None,
-                   progress_callback=None) -> list[dict]:
+                   progress_callback=None, prefetch: bool = True, download_callback=None) -> list[dict]:
+    """
+    Scans every ticker. With yfinance and no as_of, prices are first downloaded in
+    a few batched requests (provider_yfinance.prefetch) and reused for the rest of
+    the day; tickers the batch misses fall back to the one-by-one download.
+    """
+    started = time.time()
+    stats = {"tickers": len(tickers)}
+    if prefetch and cfg.data_provider != "eodhd" and as_of is None and len(tickers) > 1:
+        wanted = list(tickers) + [cfg.rs_benchmark_symbol]
+        stats["download"] = provider_yfinance.prefetch(wanted, years=cfg.daily_history_years,
+                                                       progress_callback=download_callback)
+    stats["download_seconds"] = round(time.time() - started, 1)
+    benchmark_mod.set_benchmark(cfg, as_of)
     results = []
     total = len(tickers)
     for i, ticker in enumerate(tickers):
         if progress_callback:
             progress_callback(i, total, ticker)
         results.append(scan_ticker(ticker, cfg, as_of))
+    stats["seconds"] = round(time.time() - started, 1)
+    LAST_SCAN_STATS.clear()
+    LAST_SCAN_STATS.update(stats)
     return results

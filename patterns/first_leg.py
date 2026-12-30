@@ -49,18 +49,25 @@ def _score_hh_hl_structure(df: pd.DataFrame, cfg) -> pd.Series:
     highs = df["High"].where(df["SwingHigh3"])
     lows = df["Low"].where(df["SwingLow3"])
 
-    def _structure_at(i: int) -> float:
-        window_start = max(0, i - lookback)
-        recent_highs = highs.iloc[window_start:i + 1].dropna()
-        recent_lows = lows.iloc[window_start:i + 1].dropna()
-        score = 0.0
-        if len(recent_highs) >= 2 and recent_highs.iloc[-1] > recent_highs.iloc[-2]:
-            score += 50
-        if len(recent_lows) >= 2 and recent_lows.iloc[-1] > recent_lows.iloc[-2]:
-            score += 50
-        return score
+    # Vectorized (30.12.2026, same result as the earlier per-bar loop): for each bar i,
+    # take the last two swing points inside [i - lookback, i] and check the newer one
+    # is higher. 50 points for higher highs, 50 for higher lows.
+    n = len(df)
+    bars = np.arange(n)
+    window_start = np.maximum(0, bars - lookback)
 
-    return pd.Series([_structure_at(i) for i in range(len(df))], index=df.index)
+    def _rising_last_two(points: pd.Series) -> np.ndarray:
+        values = points.to_numpy(dtype=float)
+        pos = np.flatnonzero(~np.isnan(values))
+        if len(pos) < 2:
+            return np.zeros(n, dtype=bool)
+        k = np.searchsorted(pos, bars, side="right") - 1
+        valid = k >= 1
+        kk = np.where(valid, k, 1)
+        return valid & (pos[kk - 1] >= window_start) & (values[pos[kk]] > values[pos[kk - 1]])
+
+    score = _rising_last_two(highs) * 50.0 + _rising_last_two(lows) * 50.0
+    return pd.Series(score, index=df.index)
 
 
 def _score_momentum(df: pd.DataFrame) -> pd.Series:

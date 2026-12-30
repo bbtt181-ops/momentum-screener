@@ -62,6 +62,14 @@ def build_explanation(result: dict) -> dict:
     else:
         add(True, "In consolidation, not yet near resistance (WATCH)")
 
+    rs = result.get("rs") or {}
+    if rs.get("score") is not None:
+        parts = ", ".join(f"{k.upper()} {rs[f'rs_{k}']:+.1f}%" for k in ("3m", "6m", "12m") if rs.get(f"rs_{k}") is not None)
+        add(rs["score"] >= 50, f"Relative Strength vs SPY: {parts} (score {rs['score']:.0f}/100)")
+
+    for note in result.get("rule_notes") or []:
+        add(False, note)
+
     if result.get("stop_too_wide"):
         add(False, f"Structural stop is {result.get('stop_pct', 0):.1f}% -- wider than MAX_STOP_PERCENT -> DO NOT TRADE")
 

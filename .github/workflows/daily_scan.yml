@@ -39,6 +39,9 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # contents: write only for the "Save track record" step (track-record branch).
+    permissions:
+      contents: write
     env:
       GMAIL_SENDER_ADDRESS: ${{ secrets.GMAIL_SENDER_ADDRESS }}
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
@@ -89,6 +92,25 @@ jobs:
           FORCE: ${{ inputs.force }}
         run: |
           if [ "$FORCE" = "true" ]; then python daily_scan.py --force; else python daily_scan.py; fi
+
+      # Forward-tracking log (track_record.py): kept on its own branch so the
+      # daily update never touches main. A failure here never fails the scan.
+      - name: Save track record
+        if: success() && steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          [ -f data/track_record.csv ] || { echo "no track record file"; exit 0; }
+          gh api "repos/$REPO/branches/track-record" > /dev/null 2>&1 || \
+            gh api -X POST "repos/$REPO/git/refs" -f ref=refs/heads/track-record -f sha="$GITHUB_SHA" > /dev/null
+          sha=$(gh api "repos/$REPO/contents/track_record.csv?ref=track-record" --jq .sha 2>/dev/null || true)
+          args=(-X PUT "repos/$REPO/contents/track_record.csv" -f branch=track-record
+                -f message="Track record $(TZ=Asia/Jerusalem date +%F)"
+                -f content="$(base64 -w0 data/track_record.csv)")
+          [ -n "$sha" ] && args+=(-f sha="$sha")
+          gh api "${args[@]}" --jq .commit.sha
 
       # Slim, pickle-free copy of this scan for the Watchlist Monitor that
       # runs on the PC (watchlist_monitor/cloud_scan.py downloads it).

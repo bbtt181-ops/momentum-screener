@@ -126,21 +126,33 @@ class ScreenerConfig:
     # ------------------------------------------------------------------
     # 20. SETUP SCORE WEIGHTS (must sum to 100)
     # ------------------------------------------------------------------
+    # 30.12.2026: Relative Strength vs SPY added with weight 10; the 13 earlier
+    # weights were scaled by 0.9 (proportionally) so the total stays 100.
+    # Earlier weights: first_leg 12, weekly 8, ema_structure 8, ema_expansion 8,
+    # cml 8, consolidation 10, vcp 10, higher_low 6, resistance 6, breakout 10,
+    # volume 6, entry 5, stop 3.
     setup_score_weights: dict = field(default_factory=lambda: {
-        "first_leg": 12,
-        "weekly_alignment": 8,
-        "ema_structure": 8,
-        "ema_expansion": 8,
-        "cml": 8,
-        "consolidation_quality": 10,
-        "vcp": 10,
-        "higher_low": 6,
-        "resistance_quality": 6,
-        "breakout_quality": 10,
-        "volume": 6,
-        "entry_quality": 5,
-        "stop_quality": 3,
+        "first_leg": 10.8,
+        "weekly_alignment": 7.2,
+        "ema_structure": 7.2,
+        "ema_expansion": 7.2,
+        "cml": 7.2,
+        "consolidation_quality": 9.0,
+        "vcp": 9.0,
+        "higher_low": 5.4,
+        "resistance_quality": 5.4,
+        "breakout_quality": 9.0,
+        "volume": 5.4,
+        "entry_quality": 4.5,
+        "stop_quality": 2.7,
+        "relative_strength": 10.0,
     })
+
+    # ------------------------------------------------------------------
+    # RELATIVE STRENGTH (added 30.12.2026) -- see scoring/benchmark.py
+    # ------------------------------------------------------------------
+    rs_benchmark_symbol: str = "SPY"
+    rs_hard_filter: bool = False              # True = RS 6-month must be > 0, else REJECT
 
     grade_bands: dict = field(default_factory=lambda: {
         "A+": 90,

@@ -15,6 +15,7 @@ from patterns.breakout import evaluate_breakout
 from scoring.entry_stop import compute_ideal_entry, stop_quality_score
 from scoring.setup_score import compute_entry_quality, compute_setup_score
 from scoring.explain import build_explanation
+from scoring import benchmark as benchmark_mod
 
 
 def _clip(x, lo=0.0, hi=100.0):
@@ -38,6 +39,7 @@ def build_result(ticker, daily, weekly, cfg, as_of, result) -> dict:
     close = float(cur["Close"])
     atr = float(cur["ATR"]) if pd.notna(cur["ATR"]) else None
 
+    rs = benchmark_mod.relative_strength(daily)
     base = find_base_v2(daily, daily["FirstLegConfirmed"], cfg)
     first_leg_ok = base.anchor_date is not None
 
@@ -124,6 +126,7 @@ def build_result(ticker, daily, weekly, cfg, as_of, result) -> dict:
         "volume": volume_score,
         "entry_quality": entry_quality,
         "stop_quality": stop_quality_score(stop_pct, cfg),
+        "relative_strength": rs["score"],
     }
     setup = compute_setup_score(components, cfg, status=status)
     grade = setup["Grade"]
@@ -167,6 +170,7 @@ def build_result(ticker, daily, weekly, cfg, as_of, result) -> dict:
         "breakout": {**brk, "is_breakout": status == "BREAKOUT"},
         "volume": {"VolumeScore": volume_score, "RelativeVolume": round(rel50, 2),
                    "VolumeContractionScore": round(contraction, 1), "BreakoutVolumeScore": round(bo_vol, 1)},
+        "rs": rs,
         "daily_df": daily, "weekly_df": weekly,
     })
     result["explanation"] = build_explanation(result)

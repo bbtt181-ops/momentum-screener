@@ -43,6 +43,64 @@ LAST_FETCH_FRESH: dict[str, bool] = {}
 READJUST_TOLERANCE = 0.005
 
 
+# Batch prefetch (30.12.2026): one multi-ticker yf.download per chunk instead of
+# one throttled request per ticker. Results live in memory for the rest of the
+# process, keyed by the price "freshness key" (NY date, plus the hour while the
+# market is open), so a second scan the same day reuses them instantly.
+BATCH_CHUNK = 150
+_BATCH: dict[str, pd.DataFrame] = {}
+_BATCH_META: dict[str, object] = {"key": None}
+
+
+def freshness_key(now: pd.Timestamp | None = None) -> str:
+    """Same key = same prices. Changes every hour during the US session, once a day otherwise."""
+    now = now if now is not None else pd.Timestamp.now(tz="America/New_York")
+    minute = now.hour * 60 + now.minute
+    if now.weekday() < 5 and 9 * 60 + 30 <= minute < 16 * 60 + 15:
+        return f"{now.date()}-h{now.hour}"
+    return f"{now.date()}-closed" if minute >= 16 * 60 + 15 else f"{now.date()}-pre"
+
+
+def prefetch(tickers: list[str], years: int = 3, interval: str = "1d", progress_callback=None) -> dict:
+    """
+    Downloads daily bars for many tickers in a few batched requests. Tickers that
+    come back empty are left out, and fetch_ohlcv falls back to the single-ticker
+    path for them. Returns {"downloaded": n, "failed": [...], "reused": n, "seconds": s}.
+    """
+    key = f"{freshness_key()}|{years}|{interval}"
+    if _BATCH_META["key"] != key:
+        _BATCH.clear()
+        _BATCH_META["key"] = key
+    todo = [t for t in dict.fromkeys(tickers) if t not in _BATCH]
+    started = time.time()
+    failed = []
+    chunks = [todo[i:i + BATCH_CHUNK] for i in range(0, len(todo), BATCH_CHUNK)]
+    for n, chunk in enumerate(chunks):
+        if progress_callback:
+            progress_callback(n, len(chunks), chunk)
+        raw = None
+        for attempt in range(2):
+            try:
+                raw = yf.download(chunk, period=f"{years}y", interval=interval, auto_adjust=True,
+                                  group_by="ticker", threads=True, progress=False)
+                break
+            except Exception:  # noqa: BLE001 - retry once, then let the per-ticker path handle it
+                time.sleep(RETRY_BACKOFF_SEC)
+        for t in chunk:
+            try:
+                df = raw[t] if raw is not None and isinstance(raw.columns, pd.MultiIndex) else raw
+                df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+            except Exception:  # noqa: BLE001
+                df = None
+            if df is None or df.empty:
+                failed.append(t)
+                continue
+            df.index.name = "Date"
+            _BATCH[t] = df
+    return {"downloaded": len(todo) - len(failed), "failed": failed,
+            "reused": len(tickers) - len(todo), "seconds": round(time.time() - started, 1)}
+
+
 def _safe_download(ticker: str, **kwargs) -> pd.DataFrame | None:
     try:
         return yf.download(ticker, **kwargs)
@@ -82,6 +140,13 @@ def fetch_ohlcv(ticker: str, years: int = 3, interval: str = "1d",
     `as_of` if given so back-tests / historical scans can't see the future.
     """
     cache_key = interval
+    batched = _BATCH.get(ticker) if interval == "1d" and as_of is None else None
+    if batched is not None:
+        # Full history from the batch prefetch: already the newest prices, so no
+        # cache merge or split re-adjust check is needed.
+        LAST_FETCH_FRESH[ticker] = True
+        return batched.copy()
+
     cached = cache.load(ticker, cache_key) if use_cache else None
 
     start = None

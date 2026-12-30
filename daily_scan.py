@@ -67,6 +67,7 @@ import notify  # noqa: E402
 import adam_log  # noqa: E402
 import ibd_universe  # noqa: E402
 import scan_cache  # noqa: E402
+import track_record  # noqa: E402
 import data_guard  # noqa: E402
 
 LOG_PATH = SCRIPT_DIR / "daily_scan.log"
@@ -157,6 +158,10 @@ def main() -> int:
 
     scan_time = dt.datetime.now()
     scan_cache.save_last_scan(results, scan_time, source="daily")
+    # Forward-tracking log of A+/A/B results (track_record.py); the cloud workflow
+    # uploads data/track_record.csv to the track-record branch afterwards.
+    logged = track_record.log_scan(results, scan_time, source="daily", include_remote=True)
+    log(f"Track record: logged {logged} A+/A/B result(s).")
 
     # Breakout alerts (19.12.2026): no grades, market filter, stop % in every alert.
     if cfg.alert_mode == "breakout":

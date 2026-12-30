@@ -45,32 +45,50 @@ def linreg_slope(series: pd.Series, window: int) -> pd.Series:
     Rolling linear-regression slope, normalized as %-per-bar relative to
     the window's mean price so it's comparable across tickers/price levels.
     """
-    def _slope(y):
-        if np.any(np.isnan(y)):
-            return np.nan
-        x = np.arange(len(y))
-        slope = np.polyfit(x, y, 1)[0]
-        mean_y = np.mean(y) if np.mean(y) != 0 else 1e-9
-        return (slope / mean_y) * 100.0
-
-    return series.rolling(window).apply(_slope, raw=True)
+    # Closed-form least-squares slope over each window (30.12.2026, replaces a
+    # per-window np.polyfit; same result up to floating-point rounding).
+    y = series.to_numpy(dtype=float)
+    n, w = len(y), int(window)
+    out = np.full(n, np.nan)
+    if w < 2 or n < w:
+        return pd.Series(out, index=series.index)
+    nan = np.isnan(y)
+    y0 = np.where(nan, 0.0, y)
+    x = np.arange(w, dtype=float)
+    sum_y = np.convolve(y0, np.ones(w), mode="valid")
+    sum_xy = np.convolve(y0, x[::-1], mode="valid")
+    nan_count = np.convolve(nan.astype(float), np.ones(w), mode="valid")
+    sx, sxx = x.sum(), (x * x).sum()
+    slope = (w * sum_xy - sx * sum_y) / (w * sxx - sx * sx)
+    mean_y = sum_y / w
+    mean_y = np.where(mean_y != 0, mean_y, 1e-9)
+    vals = slope / mean_y * 100.0
+    vals[nan_count > 0] = np.nan
+    out[w - 1:] = vals
+    return pd.Series(out, index=series.index)
 
 
 def linreg_r2(series: pd.Series, window: int) -> pd.Series:
     """Rolling R^2 of a linear fit -- used as a 'trend consistency' proxy."""
-    def _r2(y):
-        if np.any(np.isnan(y)):
-            return np.nan
-        x = np.arange(len(y))
-        coeffs = np.polyfit(x, y, 1)
-        fit = np.polyval(coeffs, x)
-        ss_res = np.sum((y - fit) ** 2)
-        ss_tot = np.sum((y - np.mean(y)) ** 2)
-        if ss_tot == 0:
-            return 0.0
-        return 1.0 - ss_res / ss_tot
-
-    return series.rolling(window).apply(_r2, raw=True)
+    # Vectorized over all windows at once (30.12.2026, replaces a per-window
+    # np.polyfit; same result up to floating-point rounding).
+    y = series.to_numpy(dtype=float)
+    n, w = len(y), int(window)
+    out = np.full(n, np.nan)
+    if w < 2 or n < w:
+        return pd.Series(out, index=series.index)
+    win = np.lib.stride_tricks.sliding_window_view(y, w)
+    has_nan = np.isnan(win).any(axis=1)
+    xc = np.arange(w, dtype=float) - (w - 1) / 2.0
+    yc = win - win.mean(axis=1, keepdims=True)
+    slope = (yc * xc).sum(axis=1) / (xc * xc).sum()
+    ss_res = ((yc - slope[:, None] * xc) ** 2).sum(axis=1)
+    ss_tot = (yc ** 2).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r2 = np.where(ss_tot == 0, 0.0, 1.0 - ss_res / ss_tot)
+    r2[has_nan] = np.nan
+    out[w - 1:] = r2
+    return pd.Series(out, index=series.index)
 
 
 def candle_body(df: pd.DataFrame) -> pd.Series:

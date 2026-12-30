@@ -10,3 +10,4 @@ adam-service-account.json
 
 # Added for watchlist_monitor -- see docs/WATCHLIST_MONITOR.md
 .watchlist_state/
+data/track_record.csv

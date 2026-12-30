@@ -78,7 +78,8 @@ def select_breakouts(results: list[dict]) -> list[dict]:
 
 
 def select_ready(results: list[dict], limit: int) -> list[dict]:
-    # For watching only, so every grade is listed (REJECT too), with the stop % next to it.
+    # For watching only, with the stop % next to it. Since 30.12.2026 a REJECT grade is never
+    # READY (scoring/grade_rules.py), so rejected stocks no longer appear here.
     rows = [r for r in results if r.get("ok") and r.get("status") == "READY"]
     rows.sort(key=lambda r: r.get("distance_to_entry_pct") if r.get("distance_to_entry_pct") is not None else -99,
               reverse=True)
